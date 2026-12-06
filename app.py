@@ -356,84 +356,130 @@ if "emotion_results" in st.session_state:
 
     # ---------------- 5-MINUTE EMOTION TRENDS ----------------
 
-    st.subheader("Emotion Trends (5-Minute Bins)")
+   
+# ---------------- 5-MINUTE EMOTION TRENDS ----------------
 
-    trend_data = result[
-        result["predicted_emotion"] != "Not predicted"
-    ].copy()
+st.subheader("Emotion Trends (5-Minute Bins)")
+st.write(
+    "Percentage distribution of predicted emotions "
+    "across consecutive 5-minute intervals."
+)
 
-    trend_data["time_bin"] = (
-        np.floor(trend_data["start_s"] / 300) * 5
-    ).astype(int)
+trend_data = result[
+    result["predicted_emotion"] != "Not predicted"
+].copy()
 
-    trends = (
-        trend_data.groupby(
-            ["time_bin", "predicted_emotion"]
-        )
-        .size()
-        .reset_index(name="clip_count")
-    )
+trend_data["time_bin"] = (
+    np.floor(trend_data["start_s"] / 300) * 5
+).astype(int)
 
-    bin_totals = trend_data.groupby("time_bin").size()
+# Count clips for each emotion in each time bin
+trends = (
+    trend_data.groupby(["time_bin", "predicted_emotion"])
+    .size()
+    .reset_index(name="clip_count")
+)
 
-    trends["emotion_share"] = (
-        trends["clip_count"]
-        / trends["time_bin"].map(bin_totals)
-        * 100
-    )
+# Calculate percentage within each time bin
+bin_totals = trend_data.groupby("time_bin").size()
 
-    chart = alt.Chart(trends).mark_line(
-        point=True
-    ).encode(
+trends["emotion_share"] = (
+    trends["clip_count"]
+    / trends["time_bin"].map(bin_totals)
+    * 100
+)
 
-        x=alt.X(
-            "time_bin:Q",
-            title="Time (minutes)",
-            axis=alt.Axis(tickMinStep=5)
-        ),
+# Create complete grid including emotions with zero clips
+time_bins = sorted(trends["time_bin"].unique())
 
-        y=alt.Y(
+heatmap_data = pd.MultiIndex.from_product(
+    [time_bins, classes],
+    names=["time_bin", "predicted_emotion"]
+).to_frame(index=False)
+
+heatmap_data = heatmap_data.merge(
+    trends,
+    on=["time_bin", "predicted_emotion"],
+    how="left"
+).fillna({
+    "clip_count": 0,
+    "emotion_share": 0
+})
+
+heatmap_data["percentage_label"] = (
+    heatmap_data["emotion_share"].map(lambda x: f"{x:.1f}%")
+)
+
+# Heatmap
+base = alt.Chart(heatmap_data).encode(
+    x=alt.X(
+        "time_bin:O",
+        title="Time Interval (minutes)",
+        sort=time_bins
+    ),
+    y=alt.Y(
+        "predicted_emotion:N",
+        title="Emotion",
+        sort=classes
+    ),
+    tooltip=[
+        alt.Tooltip("time_bin:O", title="Bin Start (minutes)"),
+        alt.Tooltip("predicted_emotion:N", title="Emotion"),
+        alt.Tooltip("clip_count:Q", title="Number of Clips"),
+        alt.Tooltip(
             "emotion_share:Q",
-            title="Share of Clips (%)",
-            scale=alt.Scale(domain=[0, 100])
-        ),
+            title="Emotion Share (%)",
+            format=".2f"
+        )
+    ]
+)
 
-        color=alt.Color(
-            "predicted_emotion:N",
-            title="Emotion"
-        ),
+heatmap = base.mark_rect(
+    stroke="white",
+    strokeWidth=2
+).encode(
+    color=alt.Color(
+        "emotion_share:Q",
+        title="Share (%)",
+        scale=alt.Scale(
+            scheme="viridis",
+            domain=[0, 100]
+        )
+    )
+)
 
-        tooltip=[
-            "time_bin",
-            "predicted_emotion",
-            "clip_count",
-            alt.Tooltip(
-                "emotion_share:Q",
-                format=".2f",
-                title="Share (%)"
-            )
+labels = base.mark_text(
+    fontSize=11,
+    fontWeight="bold",
+    color="white"
+).encode(
+    text="percentage_label:N"
+)
+
+st.altair_chart(
+    (heatmap + labels).properties(height=450),
+    use_container_width=True
+)
+
+# Detailed percentage table
+st.subheader("Detailed Emotion Distribution")
+
+st.dataframe(
+    heatmap_data.rename(columns={
+        "time_bin": "Bin Start (minutes)",
+        "predicted_emotion": "Emotion",
+        "clip_count": "Clip Count",
+        "emotion_share": "Emotion Share (%)"
+    })[
+        [
+            "Bin Start (minutes)",
+            "Emotion",
+            "Clip Count",
+            "Emotion Share (%)"
         ]
-
-    ).properties(height=400)
-
-    st.altair_chart(
-        chart,
-        use_container_width=True
-    )
-
-    st.dataframe(
-        trends.rename(columns={
-            "time_bin": "Bin Start (minutes)",
-            "predicted_emotion": "Emotion",
-            "clip_count": "Clip Count",
-            "emotion_share": "Emotion Share (%)"
-        }).round({
-            "Emotion Share (%)": 2
-        }),
-        use_container_width=True
-    )
-
-    st.divider()
+    ].round({"Emotion Share (%)": 2}),
+    use_container_width=True
+)
 
     # ---------------- PER-CLIP EMOTION TIMELINE ----------------
 
