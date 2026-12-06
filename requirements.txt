@@ -1,0 +1,10 @@
+streamlit
+torch
+transformers
+sentencepiece
+safetensors
+numpy
+pandas
+scikit-learn
+joblib
+altair

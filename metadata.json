@@ -1,0 +1,18 @@
+{
+    "encoder": "xlm-roberta-base",
+    "embedding": "attention-mask mean pooling",
+    "max_length": 256,
+    "embedding_dimension": 768,
+    "classifier": "EmotionMLP_Advanced",
+    "hidden_layers": [
+        256,
+        128
+    ],
+    "dropout": 0.3,
+    "loss": "FocalLoss",
+    "gamma": 2.0,
+    "sampling": "class-balanced",
+    "label_source": "Human",
+    "seed": 123,
+    "best_validation_macro_f1": 0.14695580852465193
+}
