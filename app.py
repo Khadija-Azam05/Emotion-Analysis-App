@@ -1,6 +1,6 @@
+
 import json
 import os
-
 import joblib
 import numpy as np
 import pandas as pd
@@ -8,13 +8,7 @@ import streamlit as st
 import torch
 import torch.nn as nn
 import altair as alt
-
 from transformers import AutoTokenizer, AutoModel
-
-
-# --------------------------------------------------
-# APP CONFIGURATION
-# --------------------------------------------------
 
 st.set_page_config(
     page_title="Emotion Analysis",
@@ -23,16 +17,12 @@ st.set_page_config(
 )
 
 ARTIFACT_DIR = os.path.dirname(os.path.abspath(__file__))
-ENCODER_NAME = "xlm-roberta-base"
 MAX_LENGTH = 256
 BATCH_SIZE = 32
 DEVICE = torch.device("cpu")
 
 
-# --------------------------------------------------
-# CLASSIFIER ARCHITECTURE
-# Must match the trained architecture exactly
-# --------------------------------------------------
+# ---------------- MODEL ARCHITECTURE ----------------
 
 class EmotionMLP_Advanced(nn.Module):
     def __init__(self, input_size, num_classes):
@@ -52,9 +42,7 @@ class EmotionMLP_Advanced(nn.Module):
         return self.network(x)
 
 
-# --------------------------------------------------
-# LOAD MODEL AND ENCODER ONLY ONCE
-# --------------------------------------------------
+# ---------------- LOAD MODEL ONCE ----------------
 
 @st.cache_resource(show_spinner="Loading emotion analysis model...")
 def load_resources():
@@ -97,20 +85,22 @@ def load_resources():
     return tokenizer, encoder, classifier, scaler, classes, metadata
 
 
-# --------------------------------------------------
-# TEXT EMBEDDING
-# Same XLM-R mean pooling as training
-# --------------------------------------------------
+# ---------------- GENERATE TEXT EMBEDDINGS ----------------
 
 def generate_embeddings(texts, tokenizer, encoder, progress_bar):
 
     all_embeddings = []
-    total_batches = max(1, (len(texts) + BATCH_SIZE - 1) // BATCH_SIZE)
+
+    total_batches = max(
+        1,
+        (len(texts) + BATCH_SIZE - 1) // BATCH_SIZE
+    )
 
     with torch.no_grad():
 
         for batch_number, start in enumerate(
-            range(0, len(texts), BATCH_SIZE), start=1
+            range(0, len(texts), BATCH_SIZE),
+            start=1
         ):
 
             batch_texts = [
@@ -145,16 +135,14 @@ def generate_embeddings(texts, tokenizer, encoder, progress_bar):
             )
 
             progress_bar.progress(
-                min(batch_number / total_batches, 1.0),
+                batch_number / total_batches,
                 text=f"Generating embeddings: batch {batch_number}/{total_batches}"
             )
 
     return np.vstack(all_embeddings)
 
 
-# --------------------------------------------------
-# PAGE HEADER
-# --------------------------------------------------
+# ---------------- APP INTERFACE ----------------
 
 st.title("🎭 Emotion Analysis from Transcripts")
 
@@ -168,25 +156,23 @@ st.info(
     "and `transcript` (clip text)."
 )
 
-
-# --------------------------------------------------
-# CSV UPLOAD
-# --------------------------------------------------
-
 uploaded_file = st.file_uploader(
     "Upload transcript CSV",
     type=["csv"]
 )
 
+
 if uploaded_file is not None:
 
     try:
         df = pd.read_csv(uploaded_file)
+
     except Exception as error:
         st.error(f"Could not read CSV: {error}")
         st.stop()
 
     required_columns = ["start_s", "transcript"]
+
     missing_columns = [
         column for column in required_columns
         if column not in df.columns
@@ -203,24 +189,17 @@ if uploaded_file is not None:
         st.error("The uploaded CSV contains no clips.")
         st.stop()
 
-    if df["start_s"].isna().any():
-        st.error("The start_s column contains missing values.")
-        st.stop()
-
     df["start_s"] = pd.to_numeric(
-        df["start_s"], errors="coerce"
+        df["start_s"],
+        errors="coerce"
     )
 
     if df["start_s"].isna().any():
-        st.error("The start_s column must contain numeric values.")
+        st.error("The start_s column must contain valid numeric values.")
         st.stop()
 
     if (df["start_s"] < 0).any():
         st.error("Clip start times cannot be negative.")
-        st.stop()
-
-    if df["transcript"].isna().all():
-        st.error("The transcript column contains no usable text.")
         st.stop()
 
     df["transcript"] = df["transcript"].fillna("").astype(str)
@@ -236,7 +215,9 @@ if uploaded_file is not None:
 
     if st.button("Analyze Emotions", type="primary"):
 
-        if not (df["transcript"].str.strip() != "").any():
+        valid_mask = df["transcript"].str.strip() != ""
+
+        if not valid_mask.any():
             st.error("No non-empty transcripts to analyze.")
             st.stop()
 
@@ -244,17 +225,28 @@ if uploaded_file is not None:
             load_resources()
         )
 
-        progress = st.progress(0, text="Starting analysis...")
+        progress = st.progress(
+            0,
+            text="Starting analysis..."
+        )
 
         try:
+
+            valid_texts = df.loc[
+                valid_mask, "transcript"
+            ].tolist()
+
             embeddings = generate_embeddings(
-                df["transcript"].tolist(),
+                valid_texts,
                 tokenizer,
                 encoder,
                 progress
             )
 
-            progress.progress(0.90, text="Applying scaler and predicting emotions...")
+            progress.progress(
+                0.90,
+                text="Applying scaler and predicting emotions..."
+            )
 
             scaled_embeddings = scaler.transform(
                 embeddings
@@ -269,11 +261,11 @@ if uploaded_file is not None:
                 )
 
                 logits = classifier(inputs)
-
                 probabilities = torch.softmax(logits, dim=1)
 
                 confidence, predictions = torch.max(
-                    probabilities, dim=1
+                    probabilities,
+                    dim=1
                 )
 
             predicted_labels = [
@@ -283,14 +275,26 @@ if uploaded_file is not None:
 
             result = df.copy()
 
-            result["predicted_emotion"] = predicted_labels
-            result["confidence"] = confidence.cpu().numpy()
+            result["predicted_emotion"] = "Not predicted"
+            result["confidence"] = np.nan
+
+            result.loc[
+                valid_mask, "predicted_emotion"
+            ] = predicted_labels
+
+            result.loc[
+                valid_mask, "confidence"
+            ] = confidence.cpu().numpy()
 
             result["time_min"] = result["start_s"] / 60
 
-            progress.progress(1.0, text="Analysis completed!")
-
             st.session_state["emotion_results"] = result
+            st.session_state["emotion_classes"] = classes
+
+            progress.progress(
+                1.0,
+                text="Analysis completed!"
+            )
 
         except Exception as error:
             st.error(f"Analysis failed: {error}")
@@ -298,24 +302,29 @@ if uploaded_file is not None:
             st.stop()
 
 
-# --------------------------------------------------
-# DISPLAY RESULTS
-# --------------------------------------------------
+# ---------------- DISPLAY RESULTS ----------------
 
 if "emotion_results" in st.session_state:
 
     result = st.session_state["emotion_results"]
+    classes = st.session_state["emotion_classes"]
 
     st.divider()
     st.header("Analysis Results")
 
     col1, col2, col3 = st.columns(3)
 
-    col1.metric("Total Clips", len(result))
+    col1.metric(
+        "Total Clips",
+        len(result)
+    )
 
     col2.metric(
         "Unique Emotions",
-        result["predicted_emotion"].nunique()
+        result.loc[
+            result["predicted_emotion"] != "Not predicted",
+            "predicted_emotion"
+        ].nunique()
     )
 
     col3.metric(
@@ -323,9 +332,7 @@ if "emotion_results" in st.session_state:
         f"{result['confidence'].mean():.1%}"
     )
 
-    # ----------------------------------------------
-    # PREDICTION TABLE
-    # ----------------------------------------------
+    # Per-clip predictions
 
     st.subheader("Per-Clip Emotion Predictions")
 
@@ -334,7 +341,9 @@ if "emotion_results" in st.session_state:
         use_container_width=True
     )
 
-    csv_data = result.to_csv(index=False).encode("utf-8")
+    csv_data = result.to_csv(
+        index=False
+    ).encode("utf-8")
 
     st.download_button(
         "⬇ Download Predictions CSV",
@@ -343,14 +352,15 @@ if "emotion_results" in st.session_state:
         mime="text/csv"
     )
 
-    # ----------------------------------------------
-    # EMOTION TRENDS: FIVE-MINUTE BINS
-    # ----------------------------------------------
-
     st.divider()
+
+    # ---------------- 5-MINUTE EMOTION TRENDS ----------------
+
     st.subheader("Emotion Trends (5-Minute Bins)")
 
-    trend_data = result.copy()
+    trend_data = result[
+        result["predicted_emotion"] != "Not predicted"
+    ].copy()
 
     trend_data["time_bin"] = (
         np.floor(trend_data["start_s"] / 300) * 5
@@ -364,76 +374,113 @@ if "emotion_results" in st.session_state:
         .reset_index(name="clip_count")
     )
 
+    bin_totals = trend_data.groupby("time_bin").size()
+
+    trends["emotion_share"] = (
+        trends["clip_count"]
+        / trends["time_bin"].map(bin_totals)
+        * 100
+    )
+
     chart = alt.Chart(trends).mark_line(
         point=True
     ).encode(
+
         x=alt.X(
             "time_bin:Q",
             title="Time (minutes)",
             axis=alt.Axis(tickMinStep=5)
         ),
+
         y=alt.Y(
-            "clip_count:Q",
-            title="Number of Clips"
+            "emotion_share:Q",
+            title="Share of Clips (%)",
+            scale=alt.Scale(domain=[0, 100])
         ),
+
         color=alt.Color(
             "predicted_emotion:N",
             title="Emotion"
         ),
+
         tooltip=[
             "time_bin",
             "predicted_emotion",
-            "clip_count"
+            "clip_count",
+            alt.Tooltip(
+                "emotion_share:Q",
+                format=".2f",
+                title="Share (%)"
+            )
         ]
-    ).properties(
-        height=400
-    )
 
-    st.altair_chart(chart, use_container_width=True)
+    ).properties(height=400)
+
+    st.altair_chart(
+        chart,
+        use_container_width=True
+    )
 
     st.dataframe(
         trends.rename(columns={
             "time_bin": "Bin Start (minutes)",
             "predicted_emotion": "Emotion",
-            "clip_count": "Clip Count"
+            "clip_count": "Clip Count",
+            "emotion_share": "Emotion Share (%)"
+        }).round({
+            "Emotion Share (%)": 2
         }),
         use_container_width=True
     )
 
-    # ----------------------------------------------
-    # PER-CLIP EMOTION TIMELINE
-    # ----------------------------------------------
-
     st.divider()
+
+    # ---------------- PER-CLIP EMOTION TIMELINE ----------------
+
     st.subheader("Per-Clip Emotion Timeline")
 
-    timeline = alt.Chart(result).mark_circle(
+    timeline_data = result[
+        result["predicted_emotion"] != "Not predicted"
+    ].copy()
+
+    timeline = alt.Chart(
+        timeline_data
+    ).mark_circle(
         size=100
     ).encode(
+
         x=alt.X(
             "start_s:Q",
             title="Clip Start Time (seconds)"
         ),
+
         y=alt.Y(
             "predicted_emotion:N",
             title="Predicted Emotion",
-            sort=classes if "classes" in locals() else None
+            sort=classes
         ),
+
         color=alt.Color(
             "predicted_emotion:N",
             title="Emotion"
         ),
+
         tooltip=[
             "start_s",
             "transcript",
             "predicted_emotion",
-            alt.Tooltip("confidence:Q", format=".2%")
+            alt.Tooltip(
+                "confidence:Q",
+                format=".2%"
+            )
         ]
-    ).properties(
-        height=450
-    )
 
-    st.altair_chart(timeline, use_container_width=True)
+    ).properties(height=450)
+
+    st.altair_chart(
+        timeline,
+        use_container_width=True
+    )
 
     st.caption(
         "Confidence represents the classifier's softmax probability "
